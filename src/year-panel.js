@@ -12,6 +12,65 @@ export function countPhrase(count, singular, plural) {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+export function publisherBadge(publisher = '') {
+  const text = String(publisher);
+  if (/wikipedia/i.test(text)) return 'Wikipedia';
+  if (/wikidata/i.test(text)) return 'Wikidata';
+  if (/unesco/i.test(text)) return 'UNESCO';
+  if (/metropolitan/i.test(text)) return 'Met Museum';
+  if (/britannica/i.test(text)) return 'Britannica';
+  if (/openstreetmap|nominatim/i.test(text)) return 'OpenStreetMap';
+  if (/gpl-3/i.test(text)) return 'GPL-3.0';
+  if (/wikimedia commons|^commons$/i.test(text)) return 'Commons';
+  const short = text.replace(/\s*\(.*/, '').trim();
+  if (!short) return 'Source';
+  return short.length > 28 ? `${short.slice(0, 26)}…` : short;
+}
+
+const externalIcon = () => {
+  const icon = el('span', 'external-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" focusable="false"><path d="M4 2.5H2.5v7h7V8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6.5 2.5H9.5V5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M9.2 2.8L5.5 6.5" stroke="currentColor" stroke-width="1.2"/></svg>';
+  return icon;
+};
+
+export function citationCard(source, { detail = '' } = {}) {
+  const item = el('article', 'citation-card');
+  const top = el('div', 'citation-top');
+  top.append(el('span', 'publisher-badge', publisherBadge(source?.publisher)));
+  const link = el('a', 'citation-title');
+  link.append(document.createTextNode(source?.title || 'Source'));
+  if (source?.url) {
+    link.href = source.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+  const hint = el('span', 'sr-only', ' (opens in a new tab)');
+  link.append(externalIcon(), hint);
+  top.append(link);
+  const meta = [source?.accessed ? `Accessed ${source.accessed}` : '', detail].filter(Boolean).join(' · ');
+  item.append(top);
+  if (meta) item.append(el('p', 'citation-meta', meta));
+  return item;
+}
+
+export function evidenceRow({ name, pressed = false, swatch = '', tag = '', disabled = false }) {
+  const button = el('button', 'evidence-row');
+  button.type = 'button';
+  button.disabled = disabled;
+  button.setAttribute('aria-pressed', String(Boolean(pressed) && !disabled));
+  const mark = el('span', swatch ? 'evidence-mark swatch' : 'evidence-mark source');
+  mark.setAttribute('aria-hidden', 'true');
+  if (swatch) {
+    const dot = el('i');
+    dot.style.background = swatch;
+    mark.append(dot);
+  }
+  button.append(mark, el('span', 'evidence-row-name', name));
+  if (tag) button.append(el('span', 'evidence-tag', tag));
+  return button;
+}
+
 export function yearOpenLabel(summary) {
   if (!summary?.named?.length && !summary?.cautions?.length && !summary?.omitted?.length) return 'Open this year in the archive';
   const bits = [];
@@ -69,14 +128,16 @@ export function fillYearList(container, { features, query = '', selectedName, on
     container.append(el('h3', 'year-group', title));
     const list = el('div', 'polity-list');
     for (const feature of group) {
-      const button = el('button', 'polity-row');
-      button.type = 'button';
-      button.setAttribute('aria-pressed', String(feature.properties.name === selectedName));
-      const swatch = el('i', 'polity-swatch');
-      swatch.style.background = feature.properties.color || '#8a8d91';
-      button.append(swatch, el('span', 'polity-row-name', feature.properties.name));
-      if (feature.properties.kind === 'residual') button.append(el('span', 'polity-row-note', 'Category, not one kingdom'));
-      if (feature.properties.kind === 'caution') button.append(el('span', 'polity-row-note', 'Disagrees with the research'));
+      const tag = feature.properties.kind === 'residual' ? 'Category, not one kingdom'
+        : feature.properties.kind === 'caution' ? 'Disagrees with the research' : '';
+      const button = evidenceRow({
+        name: feature.properties.name,
+        pressed: feature.properties.name === selectedName,
+        swatch: feature.properties.kind === 'named' || feature.properties.kind === 'caution'
+          ? (feature.properties.color || '#8a8d91') : '',
+        tag,
+      });
+      button.classList.add('polity-row');
       button.addEventListener('click', () => onPolity(feature.properties.name));
       list.append(button);
     }
@@ -89,15 +150,8 @@ export function fillYearList(container, { features, query = '', selectedName, on
 
 export function fillYearSources(container, { year, records, sources, traced = [] }) {
   container.replaceChildren();
-  container.append(el('p', null, `Sources cited by records whose date window includes ${formatYear(year)}, plus the external sheet used for the shapes.`));
-  const licence = el('p', 'polity-licence');
-  licence.append(document.createTextNode('Shapes: historical-basemaps, André Ourednik and contributors, GPL-3.0-only. '));
-  const repo = el('a', null, 'Source repository');
-  repo.href = 'https://github.com/aourednik/historical-basemaps';
-  repo.target = '_blank';
-  repo.rel = 'noopener noreferrer';
-  licence.append(repo);
-  container.append(licence, el('p', null, 'The coast is a modern Natural Earth land mask, public domain, so the colour is not painted on the sea. It is not a historical shoreline. Long inland edges of the coarse sheet are lightly irregular, and that wobble is not a frontier. Borders are not interpolated between sheets.'));
+  container.append(el('h3', 'year-group', 'Cited research'));
+  container.append(el('p', 'year-empty', `Sources cited by records whose date window includes ${formatYear(year)}.`));
   const seen = new Set();
   const active = (records || []).filter(record => year >= record.startYear && year <= record.endYear);
   for (const record of active) {
@@ -106,24 +160,24 @@ export function fillYearSources(container, { year, records, sources, traced = []
       seen.add(citation.sourceId);
       const source = sources.get(citation.sourceId);
       if (!source) continue;
-      const item = el('article', 'source-row');
-      const link = el('a', null, source.title);
-      link.href = source.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      item.append(link, el('p', null, `${source.publisher}. Accessed ${source.accessed}.`));
-      container.append(item);
+      container.append(citationCard(source));
     }
   }
-  if (!seen.size) container.append(el('p', null, 'No catalogue source is attached to a record in this year.'));
+  if (!seen.size) container.append(el('p', 'year-empty', 'No catalogue source is attached to a record in this year.'));
+  container.append(el('h3', 'year-group', 'Map credits'));
+  container.append(citationCard({
+    title: 'historical-basemaps',
+    url: 'https://github.com/aourednik/historical-basemaps',
+    publisher: 'GPL-3.0-only',
+  }, { detail: 'André Ourednik and contributors. Political sheets used for the shapes.' }));
+  container.append(el('p', 'year-empty', 'The coast is a modern Natural Earth land mask, public domain, so the colour is not painted on the sea. It is not a historical shoreline. Long inland edges of the coarse sheet are lightly irregular, and that wobble is not a frontier. Borders are not interpolated between sheets.'));
   for (const shape of traced) {
-    const item = el('article', 'source-row');
-    const link = el('a', null, `${shape.title} (approximate)`);
-    link.href = shape.commonsUrl;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    item.append(link, el('p', null, `${shape.author}. ${shape.licence}. ${shape.mapSource} This tracing is CC BY-SA 4.0. Confidence: ${shape.confidence}.`));
-    container.append(item);
+    container.append(citationCard({
+      title: `${shape.title} (approximate)`,
+      url: shape.commonsUrl,
+      publisher: 'Commons',
+      accessed: '',
+    }, { detail: `${shape.author}. ${shape.licence}. Confidence: ${shape.confidence}.` }));
   }
 }
 
@@ -164,9 +218,9 @@ export function fillPolityCard(container, { feature, year, summary, links, recor
       block.append(el('h4', null, detail.heading), el('p', null, detail.text));
       for (const citation of detail.citations) {
         const source = sources.get(citation.sourceId);
-        const link = el('a', 'citation-note', source ? source.title : citation.sourceId);
-        if (source) { link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
-        block.append(link, el('p', 'citation-note', `${citation.locator}. ${citation.supports}`));
+        const card = citationCard(source || { title: citation.sourceId, publisher: 'Source' }, { detail: citation.locator });
+        card.append(el('p', 'citation-note', citation.supports));
+        block.append(card);
       }
     }
     container.append(block);

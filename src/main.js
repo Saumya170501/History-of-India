@@ -29,7 +29,7 @@ import { fetchJson } from "./fetch-json.js";
 import { applySheetReading, sheetIsSuppressed } from "./sheet-policy.js";
 import { PLAY_SPEEDS, compareNames, nextPlaybackYear } from "./playback.js";
 import { SUCCESSIONS, TOURS, resolveTour, successionLine } from "./guides.js";
-import { fillPolityCard, fillYearList, fillYearSources, fillYearSummary } from "./year-panel.js";
+import { citationCard, evidenceRow, fillPolityCard, fillYearList, fillYearSources, fillYearSummary } from "./year-panel.js";
 import { shapesForYear, validateTracedIndex } from "./traced.js";
 import { nearestSnap, nextSnap, sheetHeights } from "./sheet.js";
 
@@ -674,14 +674,9 @@ function renderDetail(record) {
   }
   for (const citation of record.citations) {
     const source = sources.get(citation.sourceId);
-    evidence.append(
-      link(`${source.publisher}: ${source.title} ↗`, source.url),
-      element(
-        "p",
-        `${citation.locator}. ${citation.supports}`,
-        "citation-note",
-      ),
-    );
+    const card = citationCard(source, { detail: citation.locator });
+    card.append(element('p', citation.supports, 'citation-note'));
+    evidence.append(card);
   }
   evidence.append(element('h3', 'Regional map evidence'));
   const regionalEvidence = [...regionsForRecord(mapLayers, record.id, state.year),
@@ -706,8 +701,9 @@ function renderDetail(record) {
       block.append(element('h4', section.heading), element('p', section.text));
       for (const citation of section.citations) {
         const source = sources.get(citation.sourceId);
-        block.append(link(source.title, source.url),
-          element('p', `${citation.locator}. ${citation.supports}`, 'citation-note'));
+        const card = citationCard(source, { detail: citation.locator });
+        card.append(element('p', citation.supports, 'citation-note'));
+        block.append(card);
       }
       biography.append(block);
     }
@@ -846,10 +842,13 @@ function refreshYearPanel() {
   const list = element('div', undefined, 'cited-list');
   for (const title of cited) {
     const record = data.records.find(item => item.title === title && state.year >= item.startYear && state.year <= item.endYear);
-    const button = element('button', title, 'cited-row');
-    button.type = 'button';
-    if (!record) { button.disabled = true; list.append(button); continue; }
-    button.addEventListener('click', () => { selectRecord(record, false); setDrawerView('selected'); });
+    const button = evidenceRow({
+      name: title,
+      pressed: record?.id === selectedId,
+      disabled: !record,
+    });
+    button.classList.add('cited-row');
+    if (record) button.addEventListener('click', () => { selectRecord(record, false); setDrawerView('selected'); });
     list.append(button);
   }
   yearCited.append(list);
