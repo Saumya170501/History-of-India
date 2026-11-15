@@ -31,7 +31,25 @@ import { PLAY_SPEEDS, compareNames, nextPlaybackYear } from "./playback.js";
 import { SUCCESSIONS, TOURS, resolveTour, successionLine } from "./guides.js";
 import { citationCard, evidenceRow, fillPolityCard, fillYearList, fillYearSources, fillYearSummary } from "./year-panel.js";
 import { shapesForYear, validateTracedIndex } from "./traced.js";
-import { nearestSnap, nextSnap, sheetHeights } from "./sheet.js";
+import { nearestSnap, sheetHeights } from "./sheet.js";
+import {
+  clampPanelSize,
+  cycleCorner,
+  defaultPanelMemory,
+  growPanel,
+  isTypingTarget,
+  nearestCorner,
+  openForSelection,
+  panelKeyAction,
+  panelLimits,
+  panelReservesMap,
+  pillLabel,
+  readPanelMemory,
+  resizedWidth,
+  shrinkPanel,
+  togglePanel,
+  writePanelMemory,
+} from "./panel-dock.js";
 
 const catalogueResponse = await fetch(`${import.meta.env.BASE_URL}data/catalogue.json`);
 if (!catalogueResponse.ok) throw new Error(`Catalogue failed to load (HTTP ${catalogueResponse.status}).`);
@@ -220,11 +238,16 @@ function showRecordMode(view) {
   browseViewButton.setAttribute('aria-pressed', String(discovering));
   detailViewButton.setAttribute('aria-pressed', String(!discovering));
 }
+let archiveReady = false;
+let panel = readPanelMemory(localStorage, defaultPanelMemory(window.matchMedia('(max-width: 760px)').matches));
 function setDrawerView(view) {
   if (view === 'discover' || view === 'selected') {
     archiveTab = 'records';
     showRecordMode(view);
   } else archiveTab = view;
+  if (archiveReady && panel.state !== 'expanded' && (archiveTab === 'records' || archiveTab === 'sources')) {
+    setPanelState('expanded', { refit: false, focus: 'keep' });
+  }
   yearView.hidden = archiveTab !== 'year';
   polityView.hidden = archiveTab !== 'polity';
   recordsView.hidden = archiveTab !== 'records';
@@ -241,73 +264,245 @@ setDrawerView('year');
 showRecordMode('discover');
 $('#about-dialog').append($('.research-note'), $('footer'));
 
-function setDrawerWidth(px) {
-  const max = Math.min(720, Math.round(window.innerWidth * 0.62));
-  const width = Math.max(380, Math.min(max, Math.round(px)));
-  document.documentElement.style.setProperty('--drawer-width', `${width}px`);
+const compactView = element('div');
+compactView.id = 'drawer-compact';
+const chrome = element('div', undefined, 'panel-chrome');
+const moveHandle = element('button', 'Move', 'panel-move');
+moveHandle.type = 'button';
+moveHandle.setAttribute('aria-label', 'Move the evidence panel to another corner');
+const minimiseButton = element('button', '–', 'panel-window');
+minimiseButton.type = 'button';
+minimiseButton.setAttribute('aria-label', 'Minimise the evidence');
+const expandButton = element('button', '▢', 'panel-window');
+expandButton.type = 'button';
+expandButton.setAttribute('aria-label', 'Expand the evidence');
+const collapseButton = element('button', '×', 'panel-window');
+collapseButton.type = 'button';
+collapseButton.setAttribute('aria-label', 'Close the evidence');
+chrome.append(moveHandle, minimiseButton, expandButton, collapseButton);
+const heightHandle = element('button', '', 'panel-resize-y');
+heightHandle.type = 'button';
+heightHandle.setAttribute('aria-label', 'Drag to resize the evidence card');
+drawer.prepend(chrome);
+drawer.append(heightHandle, compactView);
+const pill = element('button', 'Evidence', 'evidence-pill');
+pill.id = 'evidence-pill';
+pill.type = 'button';
+pill.setAttribute('aria-controls', 'evidence-drawer');
+pill.setAttribute('aria-keyshortcuts', 'E');
+drawer.after(pill);
+$('#toggle-evidence').setAttribute('aria-keyshortcuts', 'E');
+
+function limits() {
+  return panelLimits(window.innerWidth, window.innerHeight);
 }
-setDrawerWidth(480);
+function rememberPanel() {
+  writePanelMemory(localStorage, panel);
+}
+function applyPanelBox() {
+  const size = clampPanelSize(panel.width, panel.compactHeight, limits());
+  panel.width = size.width;
+  panel.compactHeight = size.height;
+  document.documentElement.style.setProperty('--panel-width', `${panel.width}px`);
+  document.documentElement.style.setProperty('--drawer-width', `${panel.width}px`);
+  document.documentElement.style.setProperty('--panel-compact-height', `${panel.compactHeight}px`);
+}
+function settleMap() {
+  if (!mapReady) return;
+  requestAnimationFrame(() => {
+    map.invalidateSize({ animate: false });
+    refitMap();
+  });
+}
+let mapReady = false;
+let applyPhoneSheet = () => {};
+function setPanelState(next, { refit = true, focus } = {}) {
+  const previous = panel.state;
+  if (!['collapsed', 'compact', 'expanded'].includes(next)) return;
+  if (next !== 'collapsed') panel.lastOpen = next === 'expanded' ? 'expanded' : 'compact';
+  panel.state = next;
+  document.body.dataset.panelState = next;
+  document.body.dataset.panelCorner = panel.corner;
+  drawer.hidden = next === 'collapsed';
+  drawer.dataset.state = next;
+  pill.hidden = next !== 'collapsed';
+  pill.setAttribute('aria-expanded', 'false');
+  $('#toggle-evidence').setAttribute('aria-expanded', String(next !== 'collapsed'));
+  expandButton.setAttribute('aria-pressed', String(next === 'expanded'));
+  minimiseButton.disabled = next === 'collapsed';
+  document.body.classList.toggle('evidence-closed', !panelReservesMap(next));
+  applyPhoneSheet();
+  if (archiveReady && next === 'compact') renderCompact();
+  if (archiveReady) pill.textContent = pillLabel(periodSummary?.named?.length || 0);
+  rememberPanel();
+  if (refit && previous !== next) settleMap();
+  if (focus === 'pill') pill.focus();
+  else if (focus === 'panel' && next !== 'collapsed') {
+    const target = next === 'compact'
+      ? (compactView.querySelector('.compact-title') || collapseButton)
+      : $('#records-heading');
+    target?.focus();
+  }
+}
+function setPanelWidth(px, { persist = true } = {}) {
+  panel.width = clampPanelSize(px, panel.compactHeight, limits()).width;
+  applyPanelBox();
+  if (persist) rememberPanel();
+}
+function setCompactHeight(px, { persist = true } = {}) {
+  panel.compactHeight = clampPanelSize(panel.width, px, limits()).height;
+  applyPanelBox();
+  if (persist) rememberPanel();
+}
+function setPanelCorner(corner) {
+  panel.corner = corner;
+  document.body.dataset.panelCorner = corner;
+  rememberPanel();
+  if (panelReservesMap(panel.state)) settleMap();
+}
+applyPanelBox();
+setPanelState(panel.state, { refit: false, focus: 'keep' });
+$('#toggle-evidence').addEventListener('click', () => {
+  const next = togglePanel(panel.state, panel.lastOpen);
+  setPanelState(next, { focus: next === 'collapsed' ? 'keep' : 'panel' });
+});
+pill.addEventListener('click', () => setPanelState(panel.lastOpen === 'expanded' ? 'expanded' : 'compact', { focus: 'panel' }));
+minimiseButton.addEventListener('click', () => {
+  const next = shrinkPanel(panel.state);
+  setPanelState(next, { focus: next === 'collapsed' ? 'pill' : 'keep' });
+});
+expandButton.addEventListener('click', () => setPanelState('expanded', { focus: 'panel' }));
+collapseButton.addEventListener('click', () => setPanelState('collapsed', { focus: 'pill' }));
+$('.skip').addEventListener('click', () => setPanelState('expanded', { focus: 'panel' }));
+window.addEventListener('keydown', event => {
+  const next = panelKeyAction(event.key, {
+    typing: isTypingTarget(event.target),
+    dialogOpen: Boolean(document.querySelector('dialog[open]')),
+    state: panel.state,
+    lastOpen: panel.lastOpen,
+  });
+  if (!next) return;
+  event.preventDefault();
+  setPanelState(next, { focus: next === 'collapsed' ? 'pill' : 'panel' });
+});
 resizeHandle.addEventListener('pointerdown', event => {
   if (window.innerWidth <= 760) return;
   event.preventDefault();
   const startX = event.clientX;
   const startW = drawer.getBoundingClientRect().width;
-  const move = next => setDrawerWidth(startW + (startX - next.clientX));
+  const fromRightEdge = panel.corner.endsWith('right');
+  drawer.classList.add('is-dragging');
+  const move = next => setPanelWidth(resizedWidth(startW, next.clientX - startX, { fromRightEdge }), { persist: false });
   const up = () => {
     resizeHandle.releasePointerCapture(event.pointerId);
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    refitMap();
+    drawer.classList.remove('is-dragging');
+    rememberPanel();
+    settleMap();
   };
   resizeHandle.setPointerCapture(event.pointerId);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
 });
-let mapReady = false;
-function setEvidenceOpen(open, { refit = true } = {}) {
-  const changed = drawer.hidden === open;
-  drawer.hidden = !open;
-  document.body.classList.toggle('evidence-closed', !open);
-  $('#toggle-evidence').setAttribute('aria-expanded', String(open));
-  if (refit && mapReady && changed) refitMap();
-}
-setEvidenceOpen(!window.matchMedia('(max-width: 760px)').matches);
-$('#toggle-evidence').addEventListener('click', () => setEvidenceOpen(drawer.hidden));
-drawer.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.defaultPrevented) {
-    setEvidenceOpen(false);
-    $('#toggle-evidence').focus();
-  }
+resizeHandle.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  const towardMap = panel.corner.endsWith('right') ? event.key === 'ArrowLeft' : event.key === 'ArrowRight';
+  setPanelWidth(panel.width + (towardMap ? 24 : -24));
 });
-$('.skip').addEventListener('click', () => setEvidenceOpen(true));
+heightHandle.addEventListener('pointerdown', event => {
+  if (window.innerWidth <= 760 || panel.state !== 'compact') return;
+  event.preventDefault();
+  const startY = event.clientY;
+  const startH = drawer.getBoundingClientRect().height;
+  const fromTop = panel.corner.startsWith('bottom');
+  drawer.classList.add('is-dragging');
+  const move = next => setCompactHeight(fromTop ? startH - (next.clientY - startY) : startH + (next.clientY - startY), { persist: false });
+  const up = () => {
+    heightHandle.releasePointerCapture(event.pointerId);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    drawer.classList.remove('is-dragging');
+    rememberPanel();
+  };
+  heightHandle.setPointerCapture(event.pointerId);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+});
+moveHandle.addEventListener('pointerdown', event => {
+  if (window.innerWidth <= 760 || event.button !== 0) return;
+  event.preventDefault();
+  const box = drawer.getBoundingClientRect();
+  const origin = { x: event.clientX, y: event.clientY, left: box.left, top: box.top };
+  drawer.classList.add('is-dragging');
+  document.body.classList.add('is-panel-dragging');
+  drawer.style.left = `${origin.left}px`;
+  drawer.style.top = `${origin.top}px`;
+  drawer.style.right = 'auto';
+  drawer.style.bottom = 'auto';
+  const move = next => {
+    drawer.style.left = `${origin.left + (next.clientX - origin.x)}px`;
+    drawer.style.top = `${origin.top + (next.clientY - origin.y)}px`;
+  };
+  const up = next => {
+    moveHandle.releasePointerCapture(event.pointerId);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    drawer.classList.remove('is-dragging');
+    document.body.classList.remove('is-panel-dragging');
+    drawer.style.left = '';
+    drawer.style.top = '';
+    drawer.style.right = '';
+    drawer.style.bottom = '';
+    setPanelCorner(nearestCorner(next.clientX, next.clientY, window.innerWidth, window.innerHeight));
+  };
+  moveHandle.setPointerCapture(event.pointerId);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+});
+moveHandle.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault();
+  const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+  setPanelCorner(cycleCorner(panel.corner, direction));
+});
 function bindEvidenceSheet() {
   const phone = window.matchMedia('(max-width: 760px)');
   const handle = element('button', '', 'sheet-handle');
   handle.type = 'button';
   handle.setAttribute('role', 'slider');
   handle.setAttribute('aria-label', 'Resize the evidence sheet');
+  handle.setAttribute('aria-valuemin', '0');
+  handle.setAttribute('aria-valuemax', '2');
   drawer.prepend(handle);
-  let snap = 'peek';
   let drag = null;
-  const heights = () => {
+  const measure = () => {
     const yearTop = document.querySelector('.timeline')?.getBoundingClientRect().top ?? (window.innerHeight - 220);
     const gap = Math.max(8, Math.ceil(window.innerHeight - yearTop));
-    drawer.style.bottom = `${gap}px`;
-    document.documentElement.style.setProperty('--timeline-reserve', `${gap}px`);
+    document.documentElement.style.setProperty('--year-clearance', `${gap + 12}px`);
+    if (phone.matches) {
+      drawer.style.bottom = `${gap}px`;
+      document.documentElement.style.setProperty('--timeline-reserve', `${gap}px`);
+    }
     return sheetHeights(window.innerHeight, { header: 56, timeline: gap, peek: 88 });
   };
-  function apply(name) {
-    snap = name;
-    const size = heights();
-    drawer.style.setProperty('--sheet-height', `${size[name]}px`);
+  applyPhoneSheet = () => {
+    const size = measure();
+    if (!phone.matches) {
+      drawer.style.removeProperty('--sheet-height');
+      drawer.style.bottom = '';
+      return;
+    }
+    const name = panel.state === 'expanded' ? 'full' : panel.state === 'compact' ? 'half' : 'collapsed';
+    if (name === 'collapsed') drawer.style.removeProperty('--sheet-height');
+    else drawer.style.setProperty('--sheet-height', `${size[name === 'full' ? 'full' : 'half']}px`);
     drawer.dataset.snap = name;
-    handle.setAttribute('aria-valuemin', '0');
-    handle.setAttribute('aria-valuemax', '2');
-    handle.setAttribute('aria-valuenow', String(['peek', 'half', 'full'].indexOf(name)));
-    handle.setAttribute('aria-valuetext', name);
-  }
+    handle.setAttribute('aria-valuenow', String({ collapsed: 0, half: 1, full: 2 }[name] ?? 0));
+    handle.setAttribute('aria-valuetext', name === 'collapsed' ? 'Closed' : name === 'half' ? 'Compact' : 'Expanded');
+  };
   handle.addEventListener('pointerdown', event => {
-    if (!phone.matches) return;
+    if (!phone.matches || panel.state === 'collapsed') return;
     drag = { y: event.clientY, h: drawer.getBoundingClientRect().height, moved: false };
     handle.setPointerCapture(event.pointerId);
     drawer.classList.add('is-dragging');
@@ -316,18 +511,24 @@ function bindEvidenceSheet() {
     if (!drag) return;
     const dy = drag.y - event.clientY;
     if (Math.abs(dy) > 4) drag.moved = true;
-    const size = heights();
-    const next = Math.min(size.full, Math.max(size.peek, drag.h + dy));
+    const size = measure();
+    const next = Math.min(size.full, Math.max(56, drag.h + dy));
     drawer.style.setProperty('--sheet-height', `${Math.round(next)}px`);
   });
   const finishDrag = () => {
     if (!drag) return;
     const moved = drag.moved;
+    const height = drawer.getBoundingClientRect().height;
     drag = null;
     drawer.classList.remove('is-dragging');
     if (!phone.matches) return;
-    if (!moved) apply(nextSnap(snap, 1) === snap ? 'peek' : nextSnap(snap, 1));
-    else apply(nearestSnap(drawer.getBoundingClientRect().height, heights()));
+    if (!moved) {
+      setPanelState(panel.state === 'expanded' ? 'compact' : 'expanded', { refit: false });
+      return;
+    }
+    const size = measure();
+    if (height < size.half * 0.62) setPanelState('collapsed', { refit: false, focus: 'pill' });
+    else setPanelState(nearestSnap(height, size) === 'full' ? 'expanded' : 'compact', { refit: false });
   };
   handle.addEventListener('pointerup', finishDrag);
   handle.addEventListener('pointercancel', finishDrag);
@@ -335,20 +536,15 @@ function bindEvidenceSheet() {
     if (!phone.matches) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
-    apply(nextSnap(snap, event.key === 'ArrowUp' ? 1 : -1));
+    const next = event.key === 'ArrowUp' ? growPanel(panel.state) : shrinkPanel(panel.state);
+    setPanelState(next, { refit: false, focus: next === 'collapsed' ? 'pill' : 'keep' });
   });
-  const sync = () => {
-    if (phone.matches) apply(snap);
-    else drawer.style.removeProperty('--sheet-height');
-  };
+  const sync = () => applyPhoneSheet();
   phone.addEventListener('change', sync);
-  window.addEventListener('resize', () => { if (phone.matches) apply(snap); });
+  window.addEventListener('resize', sync);
   const yearBar = document.querySelector('.timeline');
-  if (yearBar) new ResizeObserver(() => { if (phone.matches) apply(snap); }).observe(yearBar);
-  if (phone.matches) {
-    setEvidenceOpen(true, { refit: false });
-    apply('peek');
-  }
+  if (yearBar) new ResizeObserver(() => applyPhoneSheet()).observe(yearBar);
+  applyPhoneSheet();
 }
 
 for (const [value, label] of Object.entries(TYPES))
@@ -440,6 +636,7 @@ let tracedIndex = { shapes: [] };
 let periodFeatures = [];
 let periodSummary = null;
 let openPolityName = null;
+archiveReady = true;
 let shownSnapshot = null;
 let yearTimer = 0;
 let periodToken = 0;
@@ -791,9 +988,15 @@ function featuresByName(name) {
   return periodFeatures.filter(feature => feature.properties.name === name);
 }
 function mapPadding() {
-  const open = drawer && !drawer.hidden && window.innerWidth > 760;
-  const right = open ? drawer.getBoundingClientRect().width + 28 : 24;
-  return { paddingTopLeft: [24, 84], paddingBottomRight: [right, 28] };
+  const phone = window.innerWidth <= 760;
+  if (phone || panel.state !== 'compact') return { paddingTopLeft: [24, 84], paddingBottomRight: [36, 36] };
+  const pad = Math.min((drawer.getBoundingClientRect().width || panel.width) + 28, 400);
+  const right = panel.corner.endsWith('right');
+  const bottom = panel.corner.startsWith('bottom');
+  return {
+    paddingTopLeft: [right ? 24 : pad, bottom ? 84 : 180],
+    paddingBottomRight: [right ? pad : 24, bottom ? 220 : 36],
+  };
 }
 function fitLatLngBounds(bounds, maxZoom) {
   if (!bounds?.isValid()) return;
@@ -821,7 +1024,67 @@ function refitMap() {
   else if (periodFeatures.length) fitYear(periodFeatures);
   else fitLatLngBounds(frameBounds, 5);
 }
+function renderCompact() {
+  compactView.replaceChildren();
+  const feature = openPolityName ? featureByName(openPolityName) : null;
+  const kicker = element('p', feature ? 'Selected on the map' : 'This year', 'eyebrow compact-kicker');
+  const title = element('h3', feature ? feature.properties.name : formatYear(state.year), 'compact-title');
+  title.tabIndex = -1;
+  compactView.append(kicker, title);
+  if (feature) {
+    const kind = feature.properties.kind === 'residual'
+      ? 'A residual category, not one kingdom.'
+      : feature.properties.kind === 'caution'
+        ? 'This sheet label disagrees with the cited research.'
+        : periodSummary?.exact
+          ? `Drawn from the ${formatYear(periodSummary.snapshotYear)} sheet. Not a verified border.`
+          : periodSummary
+            ? `Nearest sheet ${formatYear(periodSummary.snapshotYear)}, ${periodSummary.gapYears} years away. Not a verified border.`
+            : 'The shape is a coarse sheet, not a verified border.';
+    compactView.append(element('p', kind, 'compact-note'));
+    const linked = recordsForPolity(feature.properties.name, polityLinks.links, data.records, state.year).slice(0, 3);
+    if (!linked.length) compactView.append(element('p', 'No cited research record is linked to this name for this year.', 'year-empty'));
+    for (const record of linked) {
+      const row = evidenceRow({ name: record.title, pressed: record.id === selectedId, swatch: feature.properties.color || '#8a8d91' });
+      row.addEventListener('click', () => {
+        selectRecord(record, false);
+        setPanelState('expanded', { refit: false, focus: 'keep' });
+        setDrawerView('selected');
+      });
+      compactView.append(row);
+    }
+  } else {
+    const named = [];
+    const seen = new Set();
+    for (const item of periodFeatures) {
+      const name = item?.properties?.name;
+      if (!name || seen.has(name) || item.properties.kind === 'residual') continue;
+      seen.add(name);
+      named.push(item);
+      if (named.length === 4) break;
+    }
+    if (!named.length) compactView.append(element('p', 'No named areas are loaded for this year.', 'year-empty'));
+    for (const item of named) {
+      const row = evidenceRow({
+        name: item.properties.name,
+        pressed: item.properties.name === openPolityName,
+        swatch: item.properties.color || '#8a8d91',
+      });
+      row.addEventListener('click', () => showPolity(item, { zoom: true, focus: true }));
+      compactView.append(row);
+    }
+  }
+  const more = element('button', 'All evidence', 'compact-more');
+  more.type = 'button';
+  more.addEventListener('click', () => {
+    setPanelState('expanded', { focus: 'panel' });
+    setDrawerView(feature ? 'polity' : 'year');
+  });
+  compactView.append(more);
+}
 function refreshYearPanel() {
+  pill.textContent = pillLabel(periodSummary?.named?.length || 0);
+  if (panel.state === 'compact' && window.innerWidth > 760) renderCompact();
   fillYearList(yearList, {
     features: periodFeatures,
     query: yearQuery,
@@ -876,8 +1139,9 @@ function showPolity(feature, { zoom = true, focus = false } = {}) {
   historicalMap.hoverPeriod(feature.id);
   refreshYearPanel();
   if (focus) {
-    setEvidenceOpen(true, { refit: false });
-    setDrawerView('polity');
+    const next = openForSelection(panel.state);
+    setPanelState(next, { refit: false, focus: 'keep' });
+    if (panel.state === 'expanded') setDrawerView('polity');
   }
   if (zoom) fitFeatures(featuresByName(feature.properties.name), 6);
 }
@@ -950,7 +1214,7 @@ async function syncPeriod() {
       shownSnapshot = signature;
     }
     fillYearSummary(summaryBox, periodSummary, {
-      onOpenList: () => { setEvidenceOpen(true, { refit: false }); setDrawerView('year'); },
+      onOpenList: () => { setPanelState('expanded', { refit: false }); setDrawerView('year'); },
     });
     fillYearSources(sourcesView, { year: state.year, records: data.records, sources, traced: shapesForYear(tracedIndex, state.year) });
     const current = openPolityName ? featureByName(openPolityName) : null;
@@ -1348,7 +1612,7 @@ $('#compare-toggle').addEventListener('click', () => {
   $('#compare-toggle').setAttribute('aria-pressed', String(compareOn));
   comparePanel.hidden = !compareOn;
   if (compareOn) {
-    setEvidenceOpen(true, { refit: false });
+    setPanelState('expanded', { refit: false });
     setDrawerView('year');
     refreshCompare();
   }
