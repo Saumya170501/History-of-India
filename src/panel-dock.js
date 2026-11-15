@@ -10,7 +10,7 @@ export function defaultPanelMemory(isPhone = false) {
     state: isPhone ? 'collapsed' : 'compact',
     corner: 'bottom-right',
     width: 420,
-    compactHeight: 320,
+    compactHeight: 440,
     lastOpen: 'compact',
   };
 }

@@ -347,16 +347,19 @@ function setPanelState(next, { refit = true, focus } = {}) {
 function setPanelWidth(px, { persist = true } = {}) {
   panel.width = clampPanelSize(px, panel.compactHeight, limits()).width;
   applyPanelBox();
+  applyPhoneSheet();
   if (persist) rememberPanel();
 }
 function setCompactHeight(px, { persist = true } = {}) {
   panel.compactHeight = clampPanelSize(panel.width, px, limits()).height;
   applyPanelBox();
+  applyPhoneSheet();
   if (persist) rememberPanel();
 }
 function setPanelCorner(corner) {
   panel.corner = corner;
   document.body.dataset.panelCorner = corner;
+  applyPhoneSheet();
   rememberPanel();
   if (panelReservesMap(panel.state)) settleMap();
 }
@@ -478,13 +481,17 @@ function bindEvidenceSheet() {
   drawer.prepend(handle);
   let drag = null;
   const measure = () => {
+    const shareRow = !phone.matches && panel.corner === 'bottom-right';
+    const row = !shareRow ? 0
+      : panel.state === 'collapsed' ? Math.ceil(pill.getBoundingClientRect().width) || 148
+      : panel.state === 'expanded' ? panel.width
+      : Math.min(380, panel.width);
+    document.documentElement.style.setProperty('--dock-row', `${row}px`);
     const yearTop = document.querySelector('.timeline')?.getBoundingClientRect().top ?? (window.innerHeight - 220);
-    const gap = Math.max(8, Math.ceil(window.innerHeight - yearTop));
-    document.documentElement.style.setProperty('--year-clearance', `${gap + 12}px`);
-    if (phone.matches) {
-      drawer.style.bottom = `${gap}px`;
-      document.documentElement.style.setProperty('--timeline-reserve', `${gap}px`);
-    }
+    const gap = Math.max(phone.matches ? 8 : 0, Math.ceil(window.innerHeight - yearTop));
+    document.documentElement.style.setProperty('--year-clearance', `${gap}px`);
+    document.documentElement.style.setProperty('--timeline-reserve', `${gap}px`);
+    if (phone.matches) drawer.style.bottom = `${gap}px`;
     return sheetHeights(window.innerHeight, { header: 56, timeline: gap, peek: 88 });
   };
   applyPhoneSheet = () => {

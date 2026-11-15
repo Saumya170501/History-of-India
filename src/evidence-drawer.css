@@ -219,8 +219,18 @@ body[data-panel-state="expanded"] .panel-resize-y { display: none; }
 body[data-panel-corner$="right"] .drawer-resize { left: -6px; right: auto; }
 body[data-panel-corner$="left"] .drawer-resize { right: -6px; left: auto; }
 
-body[data-panel-corner="bottom-right"][data-panel-state="compact"] #evidence-drawer,
-body[data-panel-corner="bottom-right"] .evidence-pill { right: var(--edge); bottom: var(--year-clearance, 220px); left: auto; top: auto; }
+body[data-panel-corner="bottom-right"][data-panel-state="compact"] #evidence-drawer {
+  right: 0; bottom: 0; left: auto; top: auto; border-radius: 12px 0 0 0;
+  min-height: var(--timeline-reserve, 160px);
+}
+body[data-panel-corner="bottom-right"][data-panel-state="collapsed"] .evidence-pill {
+  right: 0; bottom: 0; left: auto; top: auto; height: var(--timeline-reserve, 160px);
+  border-radius: 0; border: 0; border-left: 1px solid #ffffff55;
+  background: #244c42ed; color: #f6f1e4; box-shadow: none;
+}
+body[data-panel-corner="bottom-right"][data-panel-state="collapsed"] .evidence-pill:hover {
+  background: #2d5c50; color: #fffef9;
+}
 body[data-panel-corner="bottom-left"][data-panel-state="compact"] #evidence-drawer,
 body[data-panel-corner="bottom-left"] .evidence-pill { left: var(--edge); bottom: var(--year-clearance, 220px); right: auto; top: auto; }
 body[data-panel-corner="top-right"][data-panel-state="compact"] #evidence-drawer,
@@ -234,25 +244,38 @@ body[data-panel-state="compact"] #evidence-drawer {
   z-index: 18;
 }
 body[data-panel-state="expanded"][data-panel-corner$="right"] #evidence-drawer {
-  top: 80px; right: var(--edge); bottom: 26px; left: auto; width: var(--panel-width, 420px); height: auto; max-height: none; z-index: 12;
+  top: 80px; right: 0; bottom: 0; left: auto; width: var(--panel-width, 420px); height: auto; max-height: none;
+  border-radius: 12px 0 0 0; z-index: 16;
 }
 body[data-panel-state="expanded"][data-panel-corner$="left"] #evidence-drawer {
   top: 80px; left: var(--edge); bottom: 26px; right: auto; width: var(--panel-width, 420px); height: auto; max-height: none; z-index: 12;
 }
 body[data-panel-state="expanded"][data-panel-corner$="right"] .workspace {
-  width: auto; right: calc(var(--panel-width, 420px) + var(--edge));
+  width: auto; right: var(--dock-row, var(--panel-width, 420px));
 }
 body[data-panel-state="expanded"][data-panel-corner$="left"] .workspace {
   width: auto; left: calc(var(--panel-width, 420px) + var(--edge));
 }
 body[data-panel-state="expanded"] .timeline { max-width: none; margin: 0; width: auto; }
-body[data-panel-state="expanded"][data-panel-corner$="right"] .timeline { right: calc(var(--panel-width, 420px) + 32px); left: var(--edge); }
+body[data-panel-state="expanded"][data-panel-corner="bottom-right"] .timeline {
+  left: 0; right: var(--dock-row, var(--panel-width, 420px)); bottom: 0; border-radius: 0;
+}
+body[data-panel-state="expanded"][data-panel-corner="top-right"] .timeline { right: calc(var(--panel-width, 420px) + 16px); left: 0; bottom: 0; }
 body[data-panel-state="expanded"][data-panel-corner$="left"] .timeline { left: calc(var(--panel-width, 420px) + 32px); right: var(--edge); }
 body[data-panel-state="expanded"][data-panel-corner$="right"] .leaflet-top.leaflet-right { right: 12px; }
 body[data-panel-state="expanded"][data-panel-corner$="left"] .map-heading,
 body[data-panel-state="expanded"][data-panel-corner$="left"] .map-controls { left: calc(var(--panel-width, 420px) + 28px); }
 body[data-panel-corner="top-right"][data-panel-state="collapsed"] .leaflet-top.leaflet-right,
 body[data-panel-corner="top-right"][data-panel-state="compact"] .leaflet-top.leaflet-right { top: 124px; }
+/* Keep the outline chip and the attribution in the map, clear of the bottom row and the dock. */
+#traced-credit { bottom: 10px; left: 10px; z-index: 6; }
+body[data-panel-corner="bottom-right"][data-panel-state="compact"] .leaflet-bottom.leaflet-right {
+  right: calc(var(--dock-row, 380px) + 18px); margin-bottom: 4px;
+}
+body[data-panel-corner="bottom-right"][data-panel-state="expanded"] .leaflet-bottom.leaflet-right {
+  right: 8px; margin-bottom: 0;
+}
+.leaflet-control-attribution { max-width: min(440px, 42vw); white-space: normal; }
 
 @media (max-width: 760px) {
   .panel-move, .drawer-resize, .panel-resize-y { display: none; }
@@ -268,15 +291,26 @@ body[data-panel-corner="top-right"][data-panel-state="compact"] .leaflet-top.lea
     height: var(--sheet-height, 46vh); max-height: calc(100dvh - 64px - var(--timeline-reserve));
     border-radius: 16px 16px 0 0; z-index: 16;
   }
-  .evidence-pill, body[data-panel-corner] .evidence-pill {
-    left: 50%; right: auto; top: auto; bottom: calc(var(--timeline-reserve) + 10px); transform: translateX(-50%);
+  .evidence-pill, body[data-panel-corner] .evidence-pill,
+  body[data-panel-corner="bottom-right"][data-panel-state="collapsed"] .evidence-pill {
+    left: 50%; right: auto; top: auto; bottom: calc(var(--timeline-reserve) + 10px);
+    height: 36px; border-radius: 999px; transform: translateX(-50%);
+    background: #fbfaf5f2; color: var(--green); border: 1px solid #e4dcc8; box-shadow: 0 6px 28px #163c3324;
+  }
+  body[data-panel-corner][data-panel-state="compact"] #evidence-drawer,
+  body[data-panel-corner][data-panel-state="expanded"] #evidence-drawer {
+    left: 0; right: 0; top: auto; bottom: var(--timeline-reserve); width: auto;
+    height: var(--sheet-height, 46vh); border-radius: 16px 16px 0 0;
   }
   body[data-panel-state="expanded"] .workspace,
   body[data-panel-state="expanded"][data-panel-corner$="left"] .workspace,
   body[data-panel-state="expanded"][data-panel-corner$="right"] .workspace { left: 0; right: 0; }
   body[data-panel-state="expanded"] .timeline,
+  body[data-panel-state="expanded"][data-panel-corner="bottom-right"] .timeline,
   body[data-panel-state="expanded"][data-panel-corner$="left"] .timeline,
-  body[data-panel-state="expanded"][data-panel-corner$="right"] .timeline { left: 8px; right: 8px; }
+  body[data-panel-state="expanded"][data-panel-corner$="right"] .timeline {
+    left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); border-radius: 12px;
+  }
   body[data-panel-state="expanded"] .map-heading,
   body[data-panel-state="expanded"] .map-controls { left: var(--edge); }
 }

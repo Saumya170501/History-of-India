@@ -1,5 +1,5 @@
 /* Full-viewport map; all controls float above the canvas. */
-:root { --drawer-width: 480px; --edge: 16px; --timeline-reserve: 188px; }
+:root { --drawer-width: 480px; --edge: 16px; --timeline-reserve: 188px; --dock-row: 0px; }
 html, body, #app { width: 100%; height: 100%; overflow: hidden; }
 main { max-width: none; margin: 0; padding: 0; }
 .workspace {
@@ -53,8 +53,8 @@ main { max-width: none; margin: 0; padding: 0; }
 .map-controls legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; }
 .map-controls label { min-height: 28px; }
 .timeline {
-  position: fixed; z-index: 15; left: var(--edge); right: var(--edge);
-  bottom: max(8px, env(safe-area-inset-bottom)); margin: 0 auto; max-width: 1050px;
+  position: fixed; z-index: 15; left: 0; right: var(--dock-row); bottom: 0;
+  margin: 0; max-width: none; width: auto; border-radius: 0; border-left: 0; border-bottom: 0;
   padding: 8px 14px 10px; grid-template-columns: 92px minmax(0, 1fr) 132px; gap: 10px;
   background-color: #244c42ed;
 }
@@ -131,7 +131,6 @@ main { max-width: none; margin: 0; padding: 0; }
 #map-credits a:focus-visible { outline: 2px solid #8a6430; outline-offset: 2px; }
 #map-selection-status { margin: 0; }
 #map-selection-status:empty { display: none; }
-.evidence-closed .timeline { right: var(--edge); }
 .evidence-closed .map-controls { max-width: calc(100% - 100px); }
 .leaflet-top.leaflet-right { top: 80px; right: 8px; }
 .evidence-closed .leaflet-top.leaflet-right { right: 8px; }
@@ -158,7 +157,11 @@ footer { padding: 16px 0; gap: 12px; flex-wrap: wrap; }
   .header-actions .quiet { height: 32px; min-height: 32px; max-width: none; padding: 0 8px; font-size: 12px; text-align: center; }
   .map-heading { top: 68px; }
   .map-controls { top: 116px; max-width: calc(100% - 70px); font-size: 11px; }
-  .timeline { left: 8px; right: 8px; padding: 8px 12px; gap: 6px; grid-template-columns: 70px minmax(0, 1fr); }
+  .timeline {
+    left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom));
+    border-radius: 12px; border-left: 1px solid #ffffff90; border-bottom: 1px solid #ffffff90;
+    padding: 8px 12px; gap: 6px; grid-template-columns: 70px minmax(0, 1fr);
+  }
   .year-cited { display: none; }
   .jumps { flex-wrap: wrap; overflow: visible; margin-top: 4px; }
   .playback-controls { flex-basis: 100%; }
